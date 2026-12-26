@@ -29,7 +29,7 @@ recorded shows the one before it, and says so.
 Find a task as you type, and act on it. It needs [fzf](https://github.com/junegunn/fzf).
 
     tw-pick                    # open tasks, soonest due first
-    tw-pick koodo              # start with a search
+    tw-pick garden             # start with a search
     tw-pick -a                 # every task, finished ones too
     task $(tw-pick -p) modify due:friday
 
@@ -42,7 +42,7 @@ Find a task as you type, and act on it. It needs [fzf](https://github.com/junegu
 | Tab | mark more than one |
 | Ctrl-A, Ctrl-O | all tasks, open only |
 
-Put `'` before a word for an exact match: `'koodo`. `task` makes every change, in your terminal, so hooks,
+Put `'` before a word for an exact match: `'garden`. `task` makes every change, in your terminal, so hooks,
 confirmation and `undo` work as always.
 
 Tests: `python3 -m pytest tests/`
