@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""tw-pick: find a task as you type, and act on it. Needs fzf.
+
+    tw-pick [words]          open tasks; words start the search
+    tw-pick -a [words]       every task, finished ones too
+    task $(tw-pick -p) modify due:friday      print the UUIDs, for another command
+
+Tab marks more than one. Enter shows a task, and the keys along the top do the rest. Every change is made by
+task itself, in your terminal, so hooks, confirmation and undo work as always.
+"""
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tw_tasks import find_data_dir, iso, read_tasks  # noqa: E402
+
+KEYS = {'': 'info', 'ctrl-e': 'edit', 'ctrl-s': 'start', 'ctrl-x': 'done'}
+HEADER = 'Enter: show  Ctrl-E: edit  Ctrl-S: start/stop  Ctrl-X: done\nTab: mark  Ctrl-A: all tasks  Ctrl-O: open only'
+DIM, RED, GREEN, CYAN, BOLD, OFF = ('\033[%sm' % c for c in ('2', '31', '32', '36', '1', '0'))
+
+
+def clean(text):
+    """One line, with nothing in it a terminal would obey."""
+    return re.sub(r'[\x00-\x1f\x7f-\x9f]+', ' ', str(text))
+
+
+def local(stamp, how='%Y-%m-%d'):
+    try:
+        return datetime.strptime(stamp, '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc).astimezone().strftime(how)
+    except ValueError:
+        return clean(stamp)
+
+
+def mark(t, now):
+    status = t.get('status')
+    if status == 'completed':
+        return f'{GREEN}✓{OFF}'
+    if status == 'deleted':
+        return f'{DIM}✗{OFF}'
+    if status == 'recurring':
+        return f'{DIM}↻{OFF}'
+    if t.get('start'):
+        return f'{GREEN}▶{OFF}'
+    if t.get('due', '~') < now:
+        return f'{RED}!{OFF}'
+    return f'{DIM}…{OFF}' if t.get('wait', '') > now else ' '
+
+
+def lines(tasks, everything, now):
+    """UUID, tab, what fzf shows. Open ones first, by due date, then the latest changed."""
+    is_live = lambda t: t.get('status') in ('pending', 'waiting')
+    tasks = [t for t in tasks if everything or is_live(t)]
+    tasks.sort(key=lambda t: t.get('modified', ''), reverse=True)
+    tasks.sort(key=lambda t: (0, t.get('due', '~')) if is_live(t) else (1, ''))
+    for t in tasks:
+        out = [mark(t, now), clean(t.get('description', ''))]
+        if t.get('project'):
+            out.append(f"{CYAN}{clean(t['project'])}{OFF}")
+        if t.get('tags'):
+            out.append(DIM + ' '.join('+' + clean(x) for x in t['tags']) + OFF)
+        if t.get('due') and is_live(t):
+            out.append(f"{RED if t['due'] < now else DIM}due {local(t['due'])}{OFF}")
+        yield clean(t['uuid']) + '\t' + ' '.join(out)
+
+
+def preview(t):
+    print(f"{BOLD}{clean(t.get('description', ''))}{OFF}\n")
+    for k in ('status', 'project', 'priority', 'tags', 'due', 'scheduled', 'wait', 'start', 'entry', 'modified', 'end'):
+        v = t.get(k)
+        if v:
+            v = ' '.join(map(clean, v)) if isinstance(v, list) else \
+                local(v, '%a %d %b %Y %H:%M') if re.fullmatch(r'\d{8}T\d{6}Z', str(v)) else clean(v)
+            print(f'{DIM}{k:<10}{OFF}{v}')
+    for a in t.get('annotations', []):
+        print(f"\n{DIM}{local(a['entry'])}{OFF} {clean(a['description'])}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Find a task as you type, and act on it.')
+    ap.add_argument('words', nargs='*', help='start the search with these')
+    ap.add_argument('-a', '--all', action='store_true', help='every task, finished ones too')
+    ap.add_argument('-p', '--print', action='store_true', help="print the chosen tasks' UUIDs and do nothing else")
+    ap.add_argument('--data', type=Path, help=argparse.SUPPRESS)
+    ap.add_argument('--list', choices=('open', 'all'), help=argparse.SUPPRESS)
+    ap.add_argument('--preview', help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    data = a.data or find_data_dir()
+    tasks, unread = read_tasks(data)
+    by_uuid = {t['uuid']: t for t in tasks}
+    if a.preview:
+        return preview(by_uuid[a.preview]) if a.preview in by_uuid else None
+    if a.list:
+        return print('\n'.join(lines(tasks, a.list == 'all', iso(time.time()))))
+    if unread:
+        print(f"tw-pick: {unread} line{'s' * (unread != 1)} in {data} can't be read, so not listed", file=sys.stderr)
+
+    me = shlex.join([sys.executable, str(Path(__file__).resolve()), '--data', str(data)])
+    argv = ['fzf', '--multi', '--ansi', '--delimiter=\t', '--with-nth=2..', '--tiebreak=index', '--layout=reverse',
+            '--prompt=task> ', '--query=' + ' '.join(a.words), f'--preview={me} --preview {{1}}',
+            '--preview-window=down:40%:wrap', f'--bind=ctrl-a:reload({me} --list all),ctrl-o:reload({me} --list open)']
+    argv += ['--header=Enter: choose  Tab: mark  Ctrl-A: all tasks  Ctrl-O: open only'] if a.print else \
+            ['--header=' + HEADER, '--expect=' + ','.join(k for k in KEYS if k)]
+    env = {k: v for k, v in os.environ.items() if k != 'FZF_DEFAULT_OPTS'}
+    try:
+        r = subprocess.run(argv, input='\n'.join(lines(tasks, a.all, iso(time.time()))), stdout=subprocess.PIPE,
+                           text=True, encoding='utf-8', env=env)
+    except FileNotFoundError:
+        sys.exit('tw-pick: needs fzf (sudo apt install fzf)')
+    if r.returncode:                                   # 130: left with Esc; 1: nothing matched
+        sys.exit(r.returncode)
+    out = r.stdout.splitlines()
+    key = '' if a.print else out.pop(0)
+    chosen = [l.split('\t')[0] for l in out if l]
+    if not chosen:
+        sys.exit(1)
+    if a.print:
+        return print(' '.join(chosen))
+    # Starting: the tasks may have changed since the list was made
+    current = {t['uuid']: t for t in read_tasks(data)[0]} if KEYS[key] == 'start' else {}
+    running = [u for u in chosen if current.get(u, {}).get('start')]
+    jobs = [('stop', running), ('start', [u for u in chosen if u not in running])] if KEYS[key] == 'start' else \
+        [(KEYS[key], chosen)]
+    code = 0
+    for command, uuids in jobs:
+        if uuids:
+            code = subprocess.run(['task', *uuids, command]).returncode or code
+    sys.exit(code)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(130)

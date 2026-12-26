@@ -3,6 +3,8 @@ import http.client
 import importlib.machinery
 import importlib.util
 import json
+import os
+import subprocess
 import threading
 from pathlib import Path
 
@@ -41,15 +43,26 @@ def get(data):
 
 def test_reads_both_files_and_only_the_fields_shown(data):
     tasks, unread = dash.read_tasks(data)
+    tasks = dash.shown(tasks, unread)['tasks']
     assert {t['uuid'] for t in tasks} == {'a', 'b', 'c'} and unread == 0
     assert 'private' not in json.dumps(tasks)
 
 
-def test_lines_that_are_not_json_are_counted(data):
+def test_lines_that_cannot_be_read_are_counted(data):
     with open(data / 'pending.data', 'a') as f:
-        f.write('[uuid:"d" status:"pending"]\n{"uuid":"e","descr\n[]\n')
+        f.write('[uuid:"d" status:"pen\n{"uuid":"e","descr\n[]\nnonsense\n')
     tasks, unread = dash.read_tasks(data)
-    assert len(tasks) == 3 and unread == 3
+    assert len(tasks) == 3 and unread == 4
+
+
+def test_an_ff4_line_reads_as_export_shows_it(data):
+    (data / 'pending.data').write_text(
+        r'[annotation_1700000009:"n: \"m\"" depends:"u2" dep_u2:"x" description:"a \"q\" \\ &open;x&close; http:\/\/é"'
+        ' due:"1700000003" modified:"20231114T221321Z" project:"a.b" status:"pending" tags:"x,y" tags_x:"x" uuid:"d"]\n')
+    [t] = [t for t in dash.read_tasks(data)[0] if t['uuid'] == 'd']
+    assert t == {'annotations': [{'entry': '20231114T221329Z', 'description': 'n: "m"'}], 'depends': ['u2'],
+                 'description': 'a "q" \\ [x] http://é', 'due': '20231114T221323Z', 'modified': '20231114T221321Z',
+                 'project': 'a.b', 'status': 'pending', 'tags': ['x', 'y'], 'uuid': 'd'}
 
 
 def test_a_task_in_both_files_counts_once(data):
@@ -79,3 +92,27 @@ def test_a_change_is_pushed(get, data):
         f.write(line('new'))
     second = r.readline()
     assert first.startswith(b'data: ') and second.startswith(b'data: ') and first != second
+
+
+def commit(d, when):
+    env = {**os.environ, 'GIT_COMMITTER_DATE': when, 'GIT_AUTHOR_DATE': when, 'GIT_CONFIG_GLOBAL': '/dev/null'}
+    for a in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
+        subprocess.run(['git', '-C', str(d), *a], env=env, check=True)
+
+
+def test_each_recorded_day_as_it_was_at_its_last_commit(get, data):
+    (data / 'pending.data').write_text(line('a', project='p.q') + line('b'))
+    commit(data, '2026-01-10T12:00:00Z')
+    (data / 'pending.data').write_text(line('a', project='p.q') + line('b') + line('later', wait='20260201T000000Z'))
+    commit(data, '2026-01-10T12:30:00Z')
+    (data / 'pending.data').write_text(line('a', project='p.q'))
+    commit(data, '2026-01-12T12:00:00Z')
+    days = json.loads(get('/history').read())
+    assert [d['open'] for d in days] == [{'p': 1, 'no project': 1}, {'p': 1}], 'one hidden until later is not open'
+    then = json.loads(get('/data/' + days[0]['commit']).read())
+    assert {t['uuid'] for t in then['tasks']} == {'a', 'b', 'c', 'later'}
+    assert get('/data/' + '0' * 40).status == 404, 'only commits that /history lists'
+
+
+def test_no_git_no_history(get):
+    assert json.loads(get('/history').read()) == []

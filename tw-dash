@@ -1,38 +1,27 @@
 #!/usr/bin/env python3
 """tw-dash: a live, read-only dashboard of your Taskwarrior tasks.
 
-Reads pending.data and completed.data as JSON lines (Taskwarrior 2.7, data.format=json) and serves one page
-on this machine only. It never writes to them, and never runs a task command that could.
+Reads pending.data and completed.data, and what git has recorded of them (gittw), and serves one page on this
+machine only. It never writes to them, and never runs a task command that could.
 
     tw-dash [--port 5050] [--data DIR] [--open]
 """
 import argparse
 import json
-import os
-import subprocess
+import re
 import sys
+import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-FILES = ('pending.data', 'completed.data')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tw_tasks import FILES, find_data_dir, iso, is_open, read_tasks, recorded_days, tasks_at  # noqa: E402
+
 FIELDS = ('uuid', 'description', 'status', 'project', 'priority', 'entry', 'modified', 'end', 'due', 'wait', 'start')
 PAGE = Path(__file__).resolve().parent / 'index.html'
 POLL, HEARTBEAT = 1, 15
-
-
-def find_data_dir():
-    if os.environ.get('TASKDATA'):
-        return Path(os.environ['TASKDATA']).expanduser()
-    try:
-        r = subprocess.run(['task', 'rc.hooks=off', 'rc.gc=off', '_get', 'rc.data.location'],
-                           capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
-        if r.returncode == 0 and r.stdout.strip():
-            return Path(r.stdout.strip()).expanduser()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return Path.home() / '.task'
 
 
 def stamp(data_dir):
@@ -47,31 +36,33 @@ def stamp(data_dir):
     return '-'.join(parts)
 
 
-def read_tasks(data_dir):
-    """(tasks, unread): the fields the page shows, and how many lines aren't JSON (FF4, or half written)."""
-    tasks, unread = {}, 0
-    for name in FILES:
-        try:
-            text = (data_dir / name).read_text(encoding='utf-8', errors='replace')
-        except FileNotFoundError:
-            continue
-        for line in text.split('\n'):
-            if not line.strip():
-                continue
-            try:
-                t = json.loads(line, strict=False)
-                uuid = t['uuid']
-            except (ValueError, KeyError, TypeError):
-                unread += 1
-                continue
-            # In both files while task moves it: the later one, and completed.data if they're the same
-            if uuid not in tasks or t.get('modified', '') >= tasks[uuid].get('modified', ''):
-                tasks[uuid] = {k: t[k] for k in FIELDS if k in t}
-    return list(tasks.values()), unread
+def shown(tasks, unread):
+    """Only the fields the page shows."""
+    return {'tasks': [{k: t[k] for k in FIELDS if k in t} for t in tasks], 'unread': unread}
+
+
+class History:
+    """The open tasks of each recorded day, by top-level project. Each commit is read once."""
+    def __init__(self, data_dir):
+        self.data_dir, self.counts, self.lock = data_dir, {}, threading.Lock()
+
+    def days(self):
+        with self.lock:
+            out = []
+            for day, commit, at in recorded_days(self.data_dir):
+                if commit not in self.counts:
+                    n = {}
+                    for t in tasks_at(self.data_dir, commit)[0]:
+                        if is_open(t, iso(at)):
+                            top = t.get('project', '').split('.')[0] or 'no project'
+                            n[top] = n.get(top, 0) + 1
+                    self.counts[commit] = n
+                out.append({'day': day, 'commit': commit, 'at': at * 1000, 'open': self.counts[commit]})
+            return out
 
 
 class Handler(BaseHTTPRequestHandler):
-    data_dir = None
+    data_dir = history = None
 
     def _head(self, code, kind, length=None):
         self.send_response(code)
@@ -88,17 +79,24 @@ class Handler(BaseHTTPRequestHandler):
         self._head(code, kind, len(body))
         self.wfile.write(body)
 
+    def _json(self, what):
+        self._send(200, 'application/json', json.dumps(what).encode())
+
     def do_GET(self):
         # Another site can point its own name at 127.0.0.1; only answer to ours
         if self.headers.get('Host', '').rsplit(':', 1)[0] not in ('127.0.0.1', 'localhost'):
             return self._send(403, 'text/plain', b'tw-dash answers to localhost only\n')
         path = self.path.split('?')[0]
+        past = re.fullmatch(r'/data/([0-9a-f]{40,64})', path)
         try:
             if path == '/':
                 self._send(200, 'text/html; charset=utf-8', PAGE.read_bytes())
             elif path == '/data':
-                tasks, unread = read_tasks(self.data_dir)
-                self._send(200, 'application/json', json.dumps({'tasks': tasks, 'unread': unread}).encode())
+                self._json(shown(*read_tasks(self.data_dir)))
+            elif path == '/history':
+                self._json(self.history.days())
+            elif past and past[1] in self.history.counts:      # only commits /history has listed
+                self._json(shown(*tasks_at(self.data_dir, past[1])))
             elif path == '/events':
                 self._events()
             else:
@@ -124,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(data_dir, port):
-    handler = type('Handler', (Handler,), {'data_dir': Path(data_dir)})
+    handler = type('Handler', (Handler,), {'data_dir': Path(data_dir), 'history': History(data_dir)})
     server = ThreadingHTTPServer(('127.0.0.1', port), handler)
     server.daemon_threads = True
     return server
