@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""tw-dash: a live, read-only dashboard of your Taskwarrior tasks.
+
+Reads pending.data and completed.data as JSON lines (Taskwarrior 2.7, data.format=json) and serves one page
+on this machine only. It never writes to them, and never runs a task command that could.
+
+    tw-dash [--port 5050] [--data DIR] [--open]
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+FILES = ('pending.data', 'completed.data')
+FIELDS = ('uuid', 'description', 'status', 'project', 'priority', 'entry', 'modified', 'end', 'due', 'wait', 'start')
+PAGE = Path(__file__).resolve().parent / 'index.html'
+POLL, HEARTBEAT = 1, 15
+
+
+def find_data_dir():
+    if os.environ.get('TASKDATA'):
+        return Path(os.environ['TASKDATA']).expanduser()
+    try:
+        r = subprocess.run(['task', 'rc.hooks=off', 'rc.gc=off', '_get', 'rc.data.location'],
+                           capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+        if r.returncode == 0 and r.stdout.strip():
+            return Path(r.stdout.strip()).expanduser()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home() / '.task'
+
+
+def stamp(data_dir):
+    """Changes whenever either file does."""
+    parts = []
+    for name in FILES:
+        try:
+            st = (data_dir / name).stat()
+            parts.append(f'{st.st_mtime_ns:x}.{st.st_size:x}')
+        except OSError:
+            parts.append('-')
+    return '-'.join(parts)
+
+
+def read_tasks(data_dir):
+    """(tasks, unread): the fields the page shows, and how many lines aren't JSON (FF4, or half written)."""
+    tasks, unread = {}, 0
+    for name in FILES:
+        try:
+            text = (data_dir / name).read_text(encoding='utf-8', errors='replace')
+        except FileNotFoundError:
+            continue
+        for line in text.split('\n'):
+            if not line.strip():
+                continue
+            try:
+                t = json.loads(line, strict=False)
+                uuid = t['uuid']
+            except (ValueError, KeyError, TypeError):
+                unread += 1
+                continue
+            # In both files while task moves it: the later one, and completed.data if they're the same
+            if uuid not in tasks or t.get('modified', '') >= tasks[uuid].get('modified', ''):
+                tasks[uuid] = {k: t[k] for k in FIELDS if k in t}
+    return list(tasks.values()), unread
+
+
+class Handler(BaseHTTPRequestHandler):
+    data_dir = None
+
+    def _head(self, code, kind, length=None):
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; "
+                         "script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'")
+        if length is not None:
+            self.send_header('Content-Length', str(length))
+        self.end_headers()
+
+    def _send(self, code, kind, body):
+        self._head(code, kind, len(body))
+        self.wfile.write(body)
+
+    def do_GET(self):
+        # Another site can point its own name at 127.0.0.1; only answer to ours
+        if self.headers.get('Host', '').rsplit(':', 1)[0] not in ('127.0.0.1', 'localhost'):
+            return self._send(403, 'text/plain', b'tw-dash answers to localhost only\n')
+        path = self.path.split('?')[0]
+        try:
+            if path == '/':
+                self._send(200, 'text/html; charset=utf-8', PAGE.read_bytes())
+            elif path == '/data':
+                tasks, unread = read_tasks(self.data_dir)
+                self._send(200, 'application/json', json.dumps({'tasks': tasks, 'unread': unread}).encode())
+            elif path == '/events':
+                self._events()
+            else:
+                self._send(404, 'text/plain', b'not found\n')
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _events(self):
+        self._head(200, 'text/event-stream')
+        last, beat = None, time.monotonic()
+        while True:
+            now = stamp(self.data_dir)
+            if now != last:
+                self.wfile.write(f'data: {now}\n\n'.encode())
+                last, beat = now, time.monotonic()
+            elif time.monotonic() - beat > HEARTBEAT:
+                self.wfile.write(b': still here\n\n')        # raises once the page is closed
+                beat = time.monotonic()
+            time.sleep(POLL)
+
+    def log_message(self, *args):
+        pass
+
+
+def make_server(data_dir, port):
+    handler = type('Handler', (Handler,), {'data_dir': Path(data_dir)})
+    server = ThreadingHTTPServer(('127.0.0.1', port), handler)
+    server.daemon_threads = True
+    return server
+
+
+def main():
+    ap = argparse.ArgumentParser(description='A live, read-only dashboard of your Taskwarrior tasks.')
+    ap.add_argument('--port', type=int, default=5050)
+    ap.add_argument('--data', type=Path, help="Taskwarrior's data folder (default: ask task)")
+    ap.add_argument('--open', action='store_true', help='open it in the browser')
+    a = ap.parse_args()
+    data = a.data or find_data_dir()
+    if not (data / FILES[0]).exists():
+        sys.exit(f'tw-dash: no {FILES[0]} in {data}')
+    try:
+        server = make_server(data, a.port)
+    except OSError as e:
+        sys.exit(f'tw-dash: port {a.port}: {e.strerror}. Try --port')
+    url = f'http://localhost:{server.server_port}/'
+    print(f'tw-dash: {url}  (reading {data}; Ctrl-C stops it)', flush=True)
+    if a.open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+
+
+if __name__ == '__main__':
+    main()

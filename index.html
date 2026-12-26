@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page:#f9f9f9; --card:#fff; --ink:#191919; --ink2:#666; --line:#e7e7e7; --bar:#257de0; --wash:#e9f2fd;
+  --good:#0aac23; --warning:#fbb315; --critical:#dc3c3d;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --page:#0b0b0b; --card:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --bar:#338ced; --wash:#16283c;
+} }
+* { box-sizing:border-box }
+body { margin:0; background:var(--page); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
+main { max-width:1180px; margin:auto; padding:24px 16px 48px }
+header, .filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }
+h1 { font-size:20px; margin:0 } h2 { font-size:15px; margin:0 }
+.sub, #live { color:var(--ink2); font-size:13px } #live { margin-left:auto }
+#live::before { content:"●"; margin-right:6px; color:var(--good) }
+#live.off::before { content:"▲"; color:var(--critical) }
+.filters { margin:16px 0 }
+select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin-left:6px }
+label { color:var(--ink2) }
+.tiles, .grid { display:grid; gap:12px; margin-bottom:12px }
+.tiles { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)) }
+.grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)) }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:0 }
+.value { font-size:30px; font-weight:600; line-height:1.2 } .hero .value { font-size:48px; line-height:1 }
+svg { display:block; width:100%; margin-top:12px } svg text { fill:var(--ink2); font-size:12px; pointer-events:none } svg .val { fill:var(--ink) }
+.mark { fill:var(--bar) } .hit { fill:transparent; outline:none }
+g:hover .mark, .hit:focus + .mark { filter:brightness(1.2) } .hit:focus-visible { stroke:var(--ink2) }
+.gridline { stroke:var(--line) }
+details { margin-top:10px; color:var(--ink2) } summary { cursor:pointer; font-size:13px }
+table { border-collapse:collapse; width:100%; margin-top:8px }
+td, th { text-align:left; padding:6px 8px 6px 0; border-top:1px solid var(--line); vertical-align:top; font-weight:400 }
+th { color:var(--ink2) } td { overflow-wrap:anywhere } .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; padding-right:0 }
+.nowrap { white-space:nowrap } tr.fresh td { animation:fresh 6s ease-out } @keyframes fresh { from { background:var(--wash) } }
+.critical { color:var(--critical) } .warning { color:var(--warning) }
+.empty { color:var(--ink2); margin:12px 0 0 }
+#note { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--warning); border-radius:6px; padding:10px 12px; margin-bottom:12px }
+#tip { position:fixed; pointer-events:none; background:var(--ink); color:var(--card); border-radius:6px; padding:6px 10px; font-size:13px; max-width:280px }
+@media (prefers-reduced-motion: reduce) { tr.fresh td { animation:none; background:var(--wash) } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Tasks</h1><span id="live" role="status">Connecting</span></header>
+  <div class="filters">
+    <label>Completed in<select id="range">
+      <option value="30">Last 30 days</option><option value="90" selected>Last 13 weeks</option>
+      <option value="365">Last 12 months</option><option value="all">All time</option></select></label>
+    <label>Project<select id="project"></select></label>
+  </div>
+  <div id="note" hidden></div>
+  <section class="tiles" id="tiles"></section>
+  <section class="grid">
+    <div class="card" style="grid-column:1/-1"><h2 id="doneTitle"></h2><div id="done"></div></div>
+    <div class="card"><h2>Open tasks by project</h2><div id="projects"></div></div>
+    <div class="card"><h2>Age of open tasks</h2><div id="ages"></div></div>
+    <div class="card"><h2>Overdue and due in the next 7 days</h2><div id="due"></div></div>
+    <div class="card"><h2>Latest changes</h2><div id="recent"></div></div>
+  </section>
+</main>
+<div id="tip" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), DAY = 864e5, NS = 'http://www.w3.org/2000/svg';
+let tasks = [], seen = null, fresh = new Set();
+
+// Task text only ever goes in as text, never as HTML
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids); return e;
+}
+function sv(tag, attrs = {}, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function when(s) {                                   // 20261226T161343Z
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(s || '');
+  return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) : null;
+}
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const fmt = (t, o) => new Date(t).toLocaleDateString(undefined, o);
+const top1 = t => (t.project || 'no project').split('.')[0];
+const day0 = (t, add = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + add).getTime(); };
+function ago(t) {
+  const m = Math.max(0, Math.round((Date.now() - t) / 6e4));
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : plural(Math.floor(m / 1440), 'day') + ' ago';
+}
+
+function tipFor(node, value, label) {
+  const show = (x, y) => {
+    $('tip').replaceChildren(el('strong', {}, value), ' ', label); $('tip').hidden = false;
+    const r = $('tip').getBoundingClientRect();
+    $('tip').style.left = Math.max(4, Math.min(x + 12, innerWidth - r.width - 4)) + 'px';
+    $('tip').style.top = Math.max(4, y - r.height - 10) + 'px';
+  };
+  const hide = () => { $('tip').hidden = true; };
+  node.addEventListener('pointermove', e => show(e.clientX, e.clientY));
+  node.addEventListener('pointerleave', hide);
+  node.addEventListener('focus', () => { const r = node.getBoundingClientRect(); show(r.x + r.width / 2, r.y); });
+  node.addEventListener('blur', hide);
+}
+function asTable(rows, head) {
+  return el('details', {}, el('summary', {}, 'Show as a table'), el('table', {},
+    el('tr', {}, el('th', {}, head), el('th', { class: 'num' }, 'Tasks')),
+    ...rows.map(r => el('tr', {}, el('td', {}, r.full || r.name), el('td', { class: 'num' }, r.n.toLocaleString())))));
+}
+function put(id, ...nodes) {                          // keeps an open table open across live updates
+  const open = $(id).querySelector('details')?.open;
+  $(id).replaceChildren(...nodes);
+  if (open) $(id).querySelector('details').open = true;
+}
+function mark(hitBox, d, r) {
+  const g = sv('g'), hit = sv('rect', { ...hitBox, class: 'hit', tabindex: 0, role: 'img', 'aria-label': `${r.full || r.name}: ${r.n}` });
+  g.append(hit); if (r.n) g.append(sv('path', { d, class: 'mark' }));
+  if (g.lastChild !== hit) g.lastChild.style.pointerEvents = 'none';
+  tipFor(hit, plural(r.n, 'task'), r.full || r.name); return g;
+}
+function columns(id, rows, head) {
+  const W = Math.max(280, $(id).clientWidth), H = 220, L = 34, R = 12, B = 24, T = 18, plot = H - B - T;
+  const max = Math.max(1, ...rows.map(r => r.n));
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000].find(s => max / s <= 4) || Math.ceil(max / 4);
+  const ymax = Math.ceil(max / step) * step, y = n => T + plot * (1 - n / ymax), band = (W - L - R) / rows.length;
+  const s = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H });
+  for (let v = 0; v <= ymax; v += step) {
+    s.append(sv('line', { x1: L, x2: W, y1: y(v), y2: y(v), class: 'gridline' }),
+             sv('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, v.toLocaleString()));
+  }
+  const w = Math.min(24, band - 2), every = Math.ceil(62 / band), best = rows.findIndex(r => r.n === max);
+  rows.forEach((r, i) => {
+    const x = L + band * i + (band - w) / 2, yy = y(r.n), c = Math.min(4, w / 2, y(0) - yy);
+    s.append(mark({ x: L + band * i, y: T, width: band, height: plot },
+      `M${x},${y(0)}V${yy + c}Q${x},${yy} ${x + c},${yy}H${x + w - c}Q${x + w},${yy} ${x + w},${yy + c}V${y(0)}Z`, r));
+    if ((rows.length - 1 - i) % every === 0)
+      s.append(sv('text', { x: x + w / 2, y: H - 6, 'text-anchor': 'middle' }, r.name));
+    if (r.n && (i === best || i === rows.length - 1))
+      s.append(sv('text', { x: x + w / 2, y: yy - 5, 'text-anchor': 'middle', class: 'val' }, r.n.toLocaleString()));
+  });
+  put(id, s, asTable(rows, head));
+}
+function bars(id, rows, head) {
+  if (!rows.some(r => r.n)) return put(id, el('p', { class: 'empty' }, 'No open tasks here.'));
+  const W = Math.max(260, $(id).clientWidth), row = 28, L = 122, max = Math.max(...rows.map(r => r.n)), H = rows.length * row;
+  const s = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H });
+  rows.forEach((r, i) => {
+    const y = i * row + 6, w = (W - L - 40) * r.n / max, c = Math.min(4, w);
+    s.append(mark({ x: 0, y: i * row, width: W, height: row },
+      `M${L},${y}H${L + w - c}Q${L + w},${y} ${L + w},${y + c}V${y + 16 - c}Q${L + w},${y + 16} ${L + w - c},${y + 16}H${L}Z`, r));
+    const name = r.name.length > 17 ? r.name.slice(0, 16) + '…' : r.name;
+    s.append(sv('text', { x: L - 8, y: y + 12, 'text-anchor': 'end', 'pointer-events': 'none' }, name),
+             sv('text', { x: L + w + 6, y: y + 12, class: 'val', 'pointer-events': 'none' }, r.n.toLocaleString()));
+  });
+  put(id, s, asTable(rows, head));
+}
+
+function buckets(range, ends) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), d = now.getDate(), out = [];
+  const add = (from, to, name, full) => out.push({ from: +from, to: +to, name, full, n: 0 });
+  if (range === '30') for (let i = 29; i >= 0; i--) {
+    const a = new Date(y, m, d - i);
+    add(a, new Date(y, m, d - i + 1), fmt(a, { month: 'short', day: 'numeric' }), fmt(a, { weekday: 'long', month: 'long', day: 'numeric' }));
+  } else if (range === '90') {
+    const mon = d - (now.getDay() + 6) % 7;
+    for (let i = 12; i >= 0; i--) {
+      const a = new Date(y, m, mon - 7 * i), short = fmt(a, { month: 'short', day: 'numeric' });
+      add(a, new Date(y, m, mon - 7 * i + 7), short, `Week of ${short}`);
+    }
+  } else {
+    let n = 11;
+    if (range === 'all') { const f = new Date(ends.length ? Math.min(...ends) : now); n = (y - f.getFullYear()) * 12 + m - f.getMonth(); }
+    for (let i = n; i >= 0; i--) {
+      const a = new Date(y, m - i, 1);
+      add(a, new Date(y, m - i + 1, 1), fmt(a, { month: 'short', year: '2-digit' }), fmt(a, { month: 'long', year: 'numeric' }));
+    }
+  }
+  for (const e of ends) { const b = out.find(b => e >= b.from && e < b.to); if (b) b.n++; }
+  return out;
+}
+
+function render() {
+  const now = Date.now(), proj = $('project').value, range = $('range').value;
+  const mine = tasks.filter(t => !proj || top1(t) === proj);
+  const pending = mine.filter(t => t.status === 'pending' || t.status === 'waiting');
+  const waiting = pending.filter(t => when(t.wait) > now), open = pending.filter(t => !(when(t.wait) > now));
+  const due = pending.filter(t => t.due).map(t => ({ t, at: when(t.due) })).sort((a, b) => a.at - b.at);
+  const late = due.filter(d => d.at < now), soon = due.filter(d => d.at >= now && d.at < now + 7 * DAY);
+  const ends = mine.filter(t => t.status === 'completed' && t.end).map(t => when(t.end));
+
+  const cols = buckets(range, ends), total = cols.reduce((s, c) => s + c.n, 0), from = cols[0].from;
+  const before = ends.filter(e => e < from && e >= from - (now - from)).length;
+  const label = $('range').selectedOptions[0].text.toLowerCase();
+  const tile = (name, value, sub, hero) => el('div', { class: 'card' + (hero ? ' hero' : '') }, el('div', { class: 'sub' }, name),
+    el('div', { class: 'value' }, value.toLocaleString()), el('div', { class: 'sub' }, sub));
+  $('tiles').replaceChildren(
+    tile('Open', open.length, waiting.length ? `and ${waiting.length} hidden until later` : 'none hidden until later', true),
+    tile('Overdue', late.length, late.length ? `oldest: ${fmt(late[0].at, { month: 'short', day: 'numeric' })}` : 'all caught up'),
+    tile('Due in the next 7 days', soon.length, soon.length ? `next: ${fmt(soon[0].at, { weekday: 'short', month: 'short', day: 'numeric' })}` : 'nothing coming up'),
+    tile('Completed today', ends.filter(e => e >= day0(now)).length, `${ends.filter(e => e >= day0(now, -1) && e < day0(now)).length} yesterday`),
+    tile(`Completed, ${label}`, total, range === 'all' ? 'since your first one' : `${before} in the period before`));
+
+  $('doneTitle').textContent = `Tasks completed per ${{ 30: 'day', 90: 'week' }[range] || 'month'}`;
+  columns('done', cols, { 30: 'Day', 90: 'Week' }[range] || 'Month');
+
+  const by = new Map(), key = t => proj ? (t.project || 'no project') : top1(t);
+  for (const t of open) by.set(key(t), (by.get(key(t)) || 0) + 1);
+  let rows = [...by].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  if (rows.length > 9) rows = [...rows.slice(0, 8), { name: `${rows.length - 8} others`, n: rows.slice(8).reduce((s, r) => s + r.n, 0) }];
+  bars('projects', rows, 'Project');
+
+  const ages = [['Under a week', 7], ['1–4 weeks', 28], ['1–3 months', 91], ['3–6 months', 182], ['6–12 months', 365], ['Over a year', Infinity]]
+    .map(([name, max]) => ({ name, max, n: 0 }));
+  for (const t of open) if (t.entry) ages.find(a => (now - when(t.entry)) / DAY < a.max).n++;
+  bars('ages', ages, 'Age');
+
+  const list = [...late, ...soon], shown = list.slice(0, 12);
+  $('due').replaceChildren(!list.length ? el('p', { class: 'empty' }, 'Nothing overdue, and nothing due this week.') :
+    el('table', {}, ...shown.map(({ t, at }) => el('tr', {},
+      el('td', { class: 'nowrap' }, el('span', { class: at < now ? 'critical' : 'warning', 'aria-hidden': 'true' }, at < now ? '▲ ' : '◷ '), at < now ? 'Overdue' : 'Due soon'),
+      el('td', {}, t.description, t.project ? el('div', { class: 'sub' }, t.project) : ''),
+      el('td', { class: 'num' }, fmt(at, { month: 'short', day: 'numeric' }))))),
+    list.length > shown.length ? el('p', { class: 'empty' }, `and ${list.length - shown.length} more`) : '');
+
+  const verb = t => t.status === 'completed' ? 'Completed' : t.status === 'deleted' ? 'Deleted' : t.entry === t.modified ? 'Added' : t.start ? 'Started' : 'Changed';
+  const latest = mine.filter(t => t.modified && t.status !== 'recurring').sort((a, b) => b.modified < a.modified ? -1 : b.modified > a.modified ? 1 : 0).slice(0, 10);
+  $('recent').replaceChildren(!latest.length ? el('p', { class: 'empty' }, 'No tasks here yet.') :
+    el('table', {}, ...latest.map(t => el('tr', fresh.has(t.uuid) ? { class: 'fresh' } : {},
+      el('td', { class: 'nowrap' }, verb(t)), el('td', {}, t.description, t.project ? el('div', { class: 'sub' }, t.project) : ''),
+      el('td', { class: 'num' }, ago(when(t.modified)))))));
+  fresh = new Set();
+}
+
+async function load() {
+  const r = await fetch('data'); if (!r.ok) throw new Error(r.status);
+  const d = await r.json(), next = new Map(d.tasks.map(t => [t.uuid, t.modified]));
+  if (seen) fresh = new Set([...next].filter(([u, m]) => seen.get(u) !== m).map(([u]) => u));
+  seen = next; tasks = d.tasks;
+  const keep = $('project').value, names = [...new Set(tasks.filter(t => t.project).map(top1))].sort((a, b) => a.localeCompare(b));
+  $('project').replaceChildren(el('option', { value: '' }, 'All projects'), ...names.map(n => el('option', { value: n }, n)));
+  if (names.includes(keep)) $('project').value = keep;
+  $('note').hidden = !d.unread;
+  $('note').textContent = `${plural(d.unread, 'line')} in your task files ${d.unread === 1 ? "isn't" : "aren't"} JSON, so the numbers here leave ${d.unread === 1 ? 'it' : 'them'} out. Set data.format=json, then change a task.`;
+  $('live').className = ''; $('live').textContent = `Live, updated ${new Date().toLocaleTimeString()}`;
+  render();
+}
+const lost = () => { $('live').className = 'off'; $('live').textContent = 'Not connected. Is tw-dash running?'; };
+let busy = Promise.resolve();
+const es = new EventSource('events');
+es.onmessage = () => { busy = busy.then(load).catch(lost); };
+es.onerror = lost;
+$('range').onchange = $('project').onchange = render;
+let timer; addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => seen && render(), 100); });
+setInterval(() => seen && render(), 6e4);            // "overdue" and "5 min ago" move by themselves
+</script>
+</body>
+</html>
