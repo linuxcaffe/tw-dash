@@ -15,7 +15,10 @@
   dashboard.range              = 30        (days of completions: 30, 90, 365 or all)
 
 Built in: nag, tiles, due, recent, done, projects, ages; tw-web also has time. A line in ~/.task/local.rc
-wins, for this machine. The nag needs smart-nag (tw -I smart-nag), and goes by its rules.
+wins, for this machine.
+
+The nag goes by smart-nag's own rules, in smart-nag.rc (tw -I smart-nag), but picks from the tasks shown here, so it
+follows the context and filter. smart-nag itself, and its `nag` command, look at every task on purpose.
 
 It only reads, through `task`, and runs no hooks.
 """

@@ -27,8 +27,9 @@ Then your own panels, the latest changes, completions by week, open tasks by pro
 | `tw dash --panels=nag,due` | only these panels, in this order |
 
 - **It only reads**, through `task`, and runs no hooks. A filter can't run a command or change a setting.
-- **The nag** needs [smart-nag](https://github.com/linuxcaffe/tw-smart-nag-hook) (`tw -I smart-nag`) and goes by its
-  rules, order and wording, among the tasks the context and filter leave.
+- **The nag follows the context and filter.** It goes by the rules, order and wording in
+  [smart-nag](https://github.com/linuxcaffe/tw-smart-nag-hook)'s `smart-nag.rc` (`tw -I smart-nag`), but picks from the
+  tasks shown here. smart-nag itself, and its `nag` command, look at every task on purpose. No smart-nag, no nag.
 - Python 3.9 or later and Taskwarrior 2.6 or 2.7, nothing else. It fits the terminal's width, a phone's too, and
   uses color only on a terminal, unless `NO_COLOR` is set.
 
