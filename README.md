@@ -68,32 +68,10 @@ In this repo, not installed by `tw -I dash`. Find a task as you type, and act on
 Put `'` before a word for an exact match: `'garden`. `task` makes every change, in your terminal, so hooks,
 confirmation and `undo` work as always.
 
-## The web page
+## In a browser
 
-For the Dashboard in a browser, use [tw-web](https://github.com/linuxcaffe/tw-web)'s. This is where it began, still here
-for now, and `tw -I dash` doesn't install it. A live, read-only dashboard of your Taskwarrior tasks: what's open, overdue and coming up, what you've completed,
-and the latest changes. The page updates about a second after a task changes.
-
-    ./tw-dash --open        # http://localhost:5050/
-
-It needs Python 3 and nothing else. It reads `pending.data` and `completed.data` directly, as JSON lines
-(Taskwarrior 2.7 with `data.format=json`) or in the older ff4 format.
-
-- It only reads. Tasks change through `task`, so hooks and `undo` go on working.
-- It answers on this machine only (127.0.0.1), and sends the page only the fields it shows, never annotations.
-- `--port N` for another port, `--data DIR` for another data folder (default: `TASKDATA`, or what `task` says).
-
-"Open" leaves out tasks that are hidden until their `wait` date. Overdue and due counts include them.
-
-To start it at login: link `tw-dash` into `~/.local/bin`, then `systemctl --user enable --now ~/dev/tw-dash/tw-dash.service`
-(the full path to that file, wherever your copy is).
-
-### The time machine
-
-If git records your task files, as [gittw](https://github.com/linuxcaffe/gittw) does at every sync, the page has a
-chart of your open tasks over time. Drag its slider, click a day, or press Play, and the whole page shows your tasks
-as they were then, and what has become of them since. A day shows its last recorded state; a day with nothing
-recorded shows the one before it, and says so.
+[tw-web](https://github.com/linuxcaffe/tw-web)'s Dashboard shows the same panels, live and with your past days. This
+repo's own page, where it began, is gone; `git show 377e25a:tw-dash` still has it.
 
 ## Tests
 

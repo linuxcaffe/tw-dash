@@ -1,4 +1,4 @@
-"""Reading Taskwarrior's data files, now or as git recorded them. Nothing here writes.
+"""Reading Taskwarrior's data files, for tw-pick. Nothing here writes.
 
 A line is JSON (data.format=json, Taskwarrior 2.7) or FF4 ([name:"value" ...]); both come out in the shape
 `task export` has. The dicts are shared between callers: don't change them.
@@ -122,7 +122,7 @@ def _ff4(line):
     return task
 
 
-@functools.lru_cache(maxsize=50000)                    # most lines are the same from one day to the next
+@functools.lru_cache(maxsize=50000)
 def parse_line(line):
     """The task on a line, or None: half written, or not a task."""
     try:
@@ -159,33 +159,3 @@ def read_tasks(data_dir):
         except FileNotFoundError:
             pass
     return parse(texts)
-
-
-def is_open(task, now):
-    """Pending and not hidden until later, at `now` (as in iso())."""
-    return task.get('status') in ('pending', 'waiting') and not task.get('wait', '') > now
-
-
-# ── as git recorded them (gittw commits the data files at every sync) ─────────
-
-def _git(data_dir, *args):
-    try:
-        r = subprocess.run(['git', '-C', str(data_dir), *args], capture_output=True, text=True, errors='replace',
-                           encoding='utf-8', timeout=20, stdin=subprocess.DEVNULL,
-                           env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'})
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    return r.stdout if r.returncode == 0 else ''
-
-
-def recorded_days(data_dir):
-    """[(day, commit, epoch)], oldest first: the last commit of each day that changed the data files."""
-    days = {}
-    for line in _git(data_dir, 'log', '--first-parent', '--format=%H %ct', '--', *FILES).splitlines():
-        commit, at = line.split()
-        days.setdefault(time.strftime('%Y-%m-%d', time.localtime(int(at))), (commit, int(at)))
-    return [(day, *days[day]) for day in sorted(days)]
-
-
-def tasks_at(data_dir, commit):
-    return parse(_git(data_dir, 'show', f'{commit}:./{name}') for name in FILES)
