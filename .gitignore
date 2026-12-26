@@ -1,2 +1,8 @@
 __pycache__/
 .pytest_cache/
+
+# Added by make-awesome.py --gitignore
+logs/
+dev/
+claude/
+*.orig
