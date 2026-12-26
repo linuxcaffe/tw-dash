@@ -14,6 +14,9 @@ It needs Python 3 and nothing else. It reads `pending.data` and `completed.data`
 
 "Open" leaves out tasks that are hidden until their `wait` date. Overdue and due counts include them.
 
+To start it at login: link `tw-dash` into `~/.local/bin`, then `systemctl --user enable --now ~/dev/tw-dash/tw-dash.service`
+(the full path to that file, wherever your copy is).
+
 ## The time machine
 
 If git records your task files, as [gittw](https://github.com/linuxcaffe/gittw) does at every sync, the page has a

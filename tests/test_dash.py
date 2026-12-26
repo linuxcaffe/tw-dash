@@ -116,3 +116,10 @@ def test_each_recorded_day_as_it_was_at_its_last_commit(get, data):
 
 def test_no_git_no_history(get):
     assert json.loads(get('/history').read()) == []
+
+
+def test_both_formats_in_one_file(data):
+    with open(data / 'pending.data', 'a') as f:
+        f.write('[description:"old" modified:"1700000000" status:"pending" uuid:"d"]\n')
+    tasks, unread = dash.read_tasks(data)
+    assert {t['uuid'] for t in tasks} == {'a', 'b', 'c', 'd'} and unread == 0
