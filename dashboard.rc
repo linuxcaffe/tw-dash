@@ -1,0 +1,19 @@
+# dashboard.rc: which panels `tw dash` and tw-web's Dashboard show, and your own. Both read this file; task doesn't,
+# so it needs no include. Every line is optional: with all of them commented out you get every built-in panel.
+# A line in ~/.task/local.rc wins over the same one here, for one machine only.
+
+# The panels, in order; any you leave out are hidden. Built in: nag, tiles, due, recent, time, done, projects, ages.
+# (time, the open tasks day by day, is tw-web's only.) Without this line, your own come after `recent`.
+#dashboard.panels = nag, tiles, due, bills, recent, time, done, projects, ages
+
+# How far back completions go: 30 or 90 (days), 365 or all
+#dashboard.range = 90
+
+# Your own: any name, a title and a filter. It means open tasks, soonest due first, unless the filter names a
+# status; finished ones come latest first. limit: how many to list, 10 if you don't say.
+#dashboard.panel.bills.title  = Bills
+#dashboard.panel.bills.filter = project:exp or +bill
+#dashboard.panel.bills.limit  = 5
+
+#dashboard.panel.week.title  = Finished this week
+#dashboard.panel.week.filter = status:completed end.after:now-7d
