@@ -48,12 +48,16 @@ button:disabled { opacity:.45; cursor:default }
 #slider { display:block; width:calc(100% - 38px); margin:4px 4px 0 26px; accent-color:var(--bar) }
 .trend { fill:none; stroke:var(--bar); stroke-width:2; stroke-linejoin:round } .area { fill:var(--bar); opacity:.1 }
 .dot { fill:var(--bar); stroke:var(--card); stroke-width:2 } .cross { stroke:var(--ink2) } #timeline svg { cursor:pointer }
+#pastbar { position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--wash); border:1px solid var(--bar); border-radius:0 0 8px 8px; padding:8px 12px; margin-bottom:12px; font-weight:600 }
+#pastbar[hidden] { display:none } #pastbar button { font-weight:400 }
+#live.past::before { content:"◷"; color:var(--ink2) }
 #tip { position:fixed; pointer-events:none; background:var(--ink); color:var(--card); border-radius:6px; padding:6px 10px; font-size:13px; max-width:280px }
 @media (prefers-reduced-motion: reduce) { tr.fresh td { animation:none; background:var(--wash) } }
 </style>
 </head>
 <body>
 <main>
+  <div id="pastbar" hidden><span id="pastday"></span><button id="today2">Back to now</button></div>
   <header><h1>Tasks</h1><span id="live" role="status">Connecting</span></header>
   <div class="filters">
     <label>Completed in<select id="range">
@@ -75,8 +79,8 @@ button:disabled { opacity:.45; cursor:default }
     <div class="card" style="grid-column:1/-1"><h2 id="doneTitle"></h2><div id="done"></div></div>
     <div class="card"><h2>Open tasks by project</h2><div id="projects"></div></div>
     <div class="card"><h2>Age of open tasks</h2><div id="ages"></div></div>
-    <div class="card"><h2>Overdue and due in the next 7 days</h2><div id="due"></div></div>
-    <div class="card"><h2>Latest changes</h2><div id="recent"></div></div>
+    <div class="card"><h2 id="dueTitle"></h2><div id="due"></div></div>
+    <div class="card"><h2 id="recentTitle"></h2><div id="recent"></div></div>
   </section>
 </main>
 <div id="tip" hidden></div>
@@ -84,7 +88,7 @@ button:disabled { opacity:.45; cursor:default }
 'use strict';
 const $ = id => document.getElementById(id), DAY = 864e5, NS = 'http://www.w3.org/2000/svg';
 let tasks = [], live = [], seen = null, fresh = new Set();
-let days = [], past = null;                          // past: the recorded day on show, or null for now
+let updated = '', connected = false, days = [], past = null;                          // past: the recorded day on show, or null for now
 const clock = () => past ? past.clock : Date.now();
 
 // Task text only ever goes in as text, never as HTML
@@ -204,6 +208,11 @@ function buckets(range, ends) {
 }
 
 function render() {
+  const day = past && fmt(dayAt(past.i), { day: 'numeric', month: 'long', year: 'numeric' });
+  $('pastbar').hidden = !past; $('pastday').textContent = past ? `Showing the past: ${day}` : '';
+  $('dueTitle').textContent = past ? `Overdue and due soon, as of ${day}` : 'Overdue and due in the next 7 days';
+  $('recentTitle').textContent = past ? `Latest changes, as of ${day}` : 'Latest changes';
+  if (connected) { $('live').className = past ? 'past' : ''; $('live').textContent = past ? 'Not live: showing the past' : `Live, updated ${updated}`; }
   const now = clock(), proj = $('project').value, range = $('range').value;
   const mine = tasks.filter(t => !proj || top1(t) === proj);
   const pending = mine.filter(t => t.status === 'pending' || t.status === 'waiting');
@@ -265,7 +274,7 @@ async function load() {
   if (names.includes(keep)) $('project').value = keep;
   $('note').hidden = !d.unread;
   $('note').textContent = `${plural(d.unread, 'line')} in your task files ${d.unread === 1 ? "can't" : "can't"} be read, so the numbers here leave ${d.unread === 1 ? 'it' : 'them'} out.`;
-  $('live').className = ''; $('live').textContent = `Live, updated ${new Date().toLocaleTimeString()}`;
+  updated = new Date().toLocaleTimeString(); connected = true;
   render();
   const h = await fetch('history'); if (!h.ok) return;
   days = await h.json(); $('time').hidden = !days.length; timeline();
@@ -345,7 +354,7 @@ const seek = i => go(i).catch(lost);
 $('slider').oninput = e => { stop(); seek(+e.target.value); };
 $('earlier').onclick = () => { stop(); seek(step(-1)); };
 $('later').onclick = () => { stop(); seek(step(1)); };
-$('today').onclick = () => { stop(); seek(Infinity); };
+$('today').onclick = $('today2').onclick = () => { stop(); seek(Infinity); };
 $('play').onclick = async () => {
   if (playing) return stop();
   const run = playing = Date.now(); $('play').textContent = 'Pause';
@@ -353,7 +362,7 @@ $('play').onclick = async () => {
   while (playing === run && past) { await new Promise(r => setTimeout(r, 250)); if (playing === run) await seek(step(1)); }
   if (playing === run) stop();
 };
-const lost = () => { $('live').className = 'off'; $('live').textContent = 'Not connected. Is tw-dash running?'; };
+const lost = () => { connected = false; $('live').className = 'off'; $('live').textContent = 'Not connected. Is tw-dash running?'; };
 let busy = Promise.resolve();
 const es = new EventSource('events');
 es.onmessage = () => { busy = busy.then(load).catch(lost); };
