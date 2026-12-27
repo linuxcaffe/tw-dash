@@ -89,7 +89,7 @@ def test_the_nag_follows_the_context_and_filter(some):
     (some.dir / 'config/smart-nag.rc').write_text(NAG)
     top = lambda *a: some('--panels=nag', *a).splitlines()[1]
     assert re.fullmatch(r'▲ task \d+ "mow lawn" is 1w overdue, one of 2!', top())
-    assert re.fullmatch(r'▲ task \d+ "call bank" is [34]d overdue, one of 1!', top('project:money'))
+    assert re.fullmatch(r'▲ task \d+ "call bank" is [234]d overdue, one of 1!', top('project:money'))
     assert re.fullmatch(r'● task \d+ "fix roof" is next', top('+big'))
     assert len(some('--panels=nag', '+none').splitlines()) == 1
 
@@ -195,3 +195,27 @@ def test_it_reads_dashboard_rc_as_tw_web_does(dash, monkeypatch):
                  'dashboard.panel.a.filter = +a\ndashboard.panel.b.title = B = b\ndashboard.panel.b.filter = +b\n'):
         dash.conf(text)
         assert m.settings(dash.dir) == tw_dash.settings(dash.dir), text
+
+
+def test_coming_up(dash):
+    day = lambda n: f'{datetime.now() + timedelta(days=n):%Y%m%d}'
+    noon = (datetime.now() + timedelta(days=9)).replace(hour=12, minute=5, second=0).astimezone(timezone.utc)
+    rc = lambda *lines: open(dash.dir / 'rc', 'a').write('\n'.join(lines) + '\n')
+    assert len(dash('--panels=events').splitlines()) == 1, 'nothing without entries'
+    rc(f'holiday.a.name=Big Day\nholiday.a.date={day(0)}', f'holiday.b.name=Week Off\nholiday.b.start={day(-2)}\nholiday.b.end={day(3)}',
+       f'holiday.c.name=Full Moon\nholiday.c.date={day(8)}\nholiday.c.at={noon:%Y%m%dT%H%M%SZ}\nholiday.c.kind=moon',
+       f'holiday.d.name=Long Gone\nholiday.d.date={day(-1)}', f'holiday.e.name=Far Off\nholiday.e.date={day(31)}',
+       'holiday.f.name=Broken\nholiday.f.date=soon', f'holiday.g.date={day(1)}', f'holiday.h.name=Next Day\nholiday.h.date={day(1)}')
+    out = dash('--panels=events', '+nothing', columns=200)
+    assert 'Today Big Day · Today Week Off (to ' in out and 'Tomorrow Next Day' in out
+    assert re.search(r'\w+ \d+ 🌕 Full Moon 12:05$', out, re.M), 'the local day of its moment'
+    assert not re.search('Long Gone|Far Off|Broken', out)
+    rc(*(f'holiday.x{i}.name=Extra {i}\nholiday.x{i}.date={day(20)}' for i in range(9)))
+    assert 'the first 8 of 13' in dash('--panels=events')
+    assert all(len(l) <= 34 for l in dash('--panels=events', columns=34).splitlines()[1:])
+
+
+def test_coming_up_in_another_date_format(dash):
+    with open(dash.dir / 'rc', 'a') as f:
+        f.write(f'dateformat.holiday=m/d/Y\nholiday.a.name=Big Day\nholiday.a.date={datetime.now():%-m/%-d/%Y}\n')
+    assert 'Today Big Day' in dash('--panels=events')

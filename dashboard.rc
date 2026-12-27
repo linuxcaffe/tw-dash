@@ -2,9 +2,9 @@
 # so it needs no include. Every line is optional: with all of them commented out you get every built-in panel.
 # A line in ~/.task/local.rc wins over the same one here, for one machine only.
 
-# The panels, in order; any you leave out are hidden. Built in: nag, tiles, due, recent, time, done, projects, ages.
-# (time, the open tasks day by day, is tw-web's only.) Without this line, your own come after `recent`.
-#dashboard.panels = nag, tiles, due, bills, recent, time, done, projects, ages
+# The panels, in order; any you leave out are hidden. Built in: nag, tiles, events, due, recent, time, done, projects,
+# ages. (events: holidays, the moon, seasons and your own events, from tw-events. time, the open tasks day by day, is tw-web's only.) Without this line, your own come after `recent`.
+#dashboard.panels = nag, tiles, events, due, bills, recent, time, done, projects, ages
 
 # How far back completions go: 30 or 90 (days), 365 or all
 #dashboard.range = 90

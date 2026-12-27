@@ -14,11 +14,14 @@
   dashboard.panel.bills.limit  = 5
   dashboard.range              = 30        (days of completions: 30, 90, 365 or all)
 
-Built in: nag, tiles, due, recent, done, projects, ages; tw-web also has time. A line in ~/.task/local.rc
+Built in: nag, tiles, events, due, recent, done, projects, ages; tw-web also has time. A line in ~/.task/local.rc
 wins, for this machine.
 
 The nag goes by smart-nag's own rules, in smart-nag.rc (tw -I smart-nag), but picks from the tasks shown here, so it
 follows the context and filter. smart-nag itself, and its `nag` command, look at every task on purpose.
+
+events, "Coming up", is the next 30 days of Taskwarrior's holiday entries: holidays, the moon, the seasons, clock
+changes and your own events, which tw-events writes (tw -I events). They aren't tasks, so no filter applies.
 
 It only reads, through `task`, and runs no hooks.
 """
@@ -105,9 +108,9 @@ else:
 # Original Code
 # ============================================================================
 
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 TASK_DIR = Path(os.environ.get('TW_TASK_DIR') or Path.home() / '.task')
-PANELS = ('nag', 'tiles', 'due', 'recent', 'time', 'done', 'projects', 'ages')      # tw-web's too, in the same order
+PANELS = ('nag', 'tiles', 'events', 'due', 'recent', 'time', 'done', 'projects', 'ages')      # tw-web's too, in the same order
 RANGES = ('30', '90', '365', 'all')
 TASK = ['task', 'rc.hooks=off', 'rc.confirmation=no', 'rc.verbose=nothing', 'rc.context=none', 'rc.recurrence=no',
         'rc.color=off', 'rc.json.array=on']
@@ -147,10 +150,14 @@ def matching(filter_words):
     return set(task('_uuids', '(', *filter_words, ')').split())
 
 
-def active_context():
-    """(the active context's name, its filter), or (None, None)."""
+def taskrc():
+    """Every setting `task` has, the active context included."""
     r = subprocess.run(['task', 'rc.hooks=off', 'rc.verbose=nothing', '_show'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    rc = dict(l.partition('=')[::2] for l in r.stdout.splitlines())
+    return dict(l.partition('=')[::2] for l in r.stdout.splitlines())
+
+
+def active_context(rc):
+    """(the active context's name, its filter), or (None, None)."""
     name = rc.get('context') or None
     return (name, rc.get(f'context.{name}.read') or rc.get(f'context.{name}')) if name and name != 'none' else (None, None)
 
@@ -197,6 +204,36 @@ def settings(task_dir):
     after = PANELS.index('recent') + 1
     out['panels'] = asked or [*PANELS[:after], *own, *PANELS[after:]]
     return out
+
+
+# ── the holiday.* entries ──
+MOON = {'New Moon': '🌑', 'First Quarter': '🌓', 'Full Moon': '🌕', 'Last Quarter': '🌗'}
+DATE = {'Y': r'(?P<Y>\d{4})', 'y': r'(?P<y>\d\d)', 'M': r'(?P<m>\d\d)', 'm': r'(?P<m>\d\d?)', 'D': r'(?P<d>\d\d)', 'd': r'(?P<d>\d\d?)'}
+
+
+def coming(rc, first, last):
+    """[(first day, last day, the moment or None, name)] of the entries in first..last, as `task calendar` reads them:
+    .date, or .start and .end, in rc.dateformat.holiday. tw-events adds .at, the moment in UTC."""
+    entries, out = {}, []
+    for key, value in rc.items():
+        m = re.fullmatch(r'holiday\.([^.]+)\.(name|date|start|end|at)', key)
+        if m:
+            entries.setdefault(m[1], {})[m[2]] = value.strip()
+    how = rc.get('dateformat.holiday', '').strip() or 'YMD'
+
+    def day(value):
+        try:
+            g = re.fullmatch(''.join(DATE.get(c, re.escape(c)) for c in how), value or '').groupdict()
+            return datetime(int(g.get('Y') or 2000 + int(g['y'])), int(g['m']), int(g['d'])).date()
+        except (AttributeError, KeyError, ValueError, re.error):
+            return None
+    for e in entries.values():
+        at = when(e.get('at'))
+        a = at.date() if at else day(e.get('start') or e.get('date'))
+        b = a if at else day(e.get('end') or e.get('date')) or a
+        if a and e.get('name') and a <= last and b >= first and a <= b:
+            out.append((a, b, at, e['name']))
+    return sorted(out, key=lambda e: (max(e[0], first), e[2] is not None, e[2] or 0, e[3]))
 
 
 # ── text ──
@@ -251,8 +288,8 @@ class Screen:
 
 # ── the panels ──
 class Dashboard:
-    def __init__(self, screen, tasks, conf, now):
-        self.s, self.tasks, self.conf, self.now = screen, tasks, conf, now
+    def __init__(self, screen, tasks, conf, now, rc):
+        self.s, self.tasks, self.conf, self.now, self.rc = screen, tasks, conf, now, rc
         self.today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         self.kept = [t for t in tasks if t['status'] in ('pending', 'waiting')]
         self.open = [t for t in self.kept if not ((when(t.get('wait')) or now) > now)]
@@ -332,6 +369,29 @@ class Dashboard:
             line, used = line + (' · ' if used else '') + p, used + (3 if used else 0) + len(q)
         self.s.say(line)
 
+    def flow(self, parts):
+        """Parts with a · between, wrapped between parts."""
+        line = '  '
+        for part in parts:
+            if len(line) > 2 and width(line) + 3 + width(part) > self.s.columns:
+                self.s.say(line)
+                line = '  '
+            line += (' · ' if len(line) > 2 else '') + fit(part, self.s.columns - 2).rstrip()
+        self.s.say(line)
+
+    def events(self):
+        today = self.now.date()
+        found = coming(self.rc, today, today + 30 * DAY)
+        if not found:
+            return
+        parts = []
+        for a, b, at, name in found[:8]:
+            start = datetime(max(a, today).year, max(a, today).month, max(a, today).day)
+            title = ' '.join(x for x in (MOON.get(name), clean(name), f'{at:%H:%M}' if at else '') if x)
+            parts.append(f'{self.day(start)} {title}' + (f' (to {b:%b} {b.day})' if b > start.date() else ''))
+        self.s.head('Coming up', f'the first 8 of {len(found)}' if len(found) > 8 else '')
+        self.flow(parts)
+
     def due(self):
         self.s.head('Overdue and due in the next 7 days')
         self.rows([self.dated(t) for t in self.late + self.soon], 12)
@@ -407,13 +467,7 @@ class Dashboard:
             if when(t.get('entry')):
                 counts[next(i for i, (_, most) in enumerate(steps) if (self.now - when(t['entry'])) / DAY < most)] += 1
         self.s.head('Age of open tasks')
-        line = '  '
-        for part in [f'{name} {n}' for (name, _), n in zip(steps, counts) if n] or ['No open tasks here.']:
-            if len(line) > 2 and len(line) + 3 + len(part) > self.s.columns:
-                self.s.say(line)
-                line = '  '
-            line += (' · ' if len(line) > 2 else '') + part
-        self.s.say(line)
+        self.flow([f'{name} {n}' for (name, _), n in zip(steps, counts) if n] or ['No open tasks here.'])
 
     def own(self, name):
         p = self.conf['own'][name]
@@ -466,7 +520,8 @@ def main(argv):
         if bad or not panels:
             raise Oops(f"no panel called {', '.join(bad) or 'that'}: there are {', '.join([*PANELS, *conf['own']])}")
     now = datetime.now().astimezone()
-    name, context = (None, None) if everything else active_context()
+    rc = taskrc()
+    name, context = (None, None) if everything else active_context(rc)
     tasks = json.loads(task('export') or '[]', strict=False)        # task writes control characters as they are
     asked = words(argv[0]) if len(argv) == 1 else words(shlex.join(argv))
     for some in ([words(context)] if context else []) + ([asked] if asked else []):
@@ -477,7 +532,7 @@ def main(argv):
     nth = 'th' if 10 < n % 100 < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')
     about = ', '.join(([f'context {name}'] if name else []) + ([clean(shlex.join(asked))] if asked else []))
     screen.say(screen.bold(f'{now:%A} {now:%b} {n}{nth}, {now.year}') + (screen.dim(f'  {about}') if about else ''))
-    Dashboard(screen, tasks, conf, now).show(panels or conf['panels'])
+    Dashboard(screen, tasks, conf, now, rc).show(panels or conf['panels'])
     if conf['problems']:
         screen.head('In dashboard.rc')
         for p in conf['problems']:

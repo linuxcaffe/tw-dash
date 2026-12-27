@@ -17,7 +17,7 @@ Overdue and due in the next 7 days
   27  Friday    pay the rent                                        home
 ```
 
-Then your own panels, the latest changes, completions by week, open tasks by project, and how old they are.
+Then your own panels, coming holidays, moon phases and events, the latest changes, completions by week, open tasks by project, and how old they are.
 
 | | |
 |---|---|
@@ -30,6 +30,9 @@ Then your own panels, the latest changes, completions by week, open tasks by pro
 - **The nag follows the context and filter.** It goes by the rules, order and wording in
   [smart-nag](https://github.com/linuxcaffe/tw-smart-nag-hook)'s `smart-nag.rc` (`tw -I smart-nag`), but picks from the
   tasks shown here. smart-nag itself, and its `nag` command, look at every task on purpose. No smart-nag, no nag.
+- **Coming up** is the next 30 days of Taskwarrior's `holiday.*` entries: holidays, the moon's phases, the seasons,
+  clock changes and your own events, which [tw-events](https://github.com/linuxcaffe/tw-events) writes. Without any,
+  it isn't shown.
 - Python 3.9 or later and Taskwarrior 2.6 or 2.7, nothing else. It fits the terminal's width, a phone's too, and
   uses color only on a terminal, unless `NO_COLOR` is set.
 
