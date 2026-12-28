@@ -181,7 +181,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if k != 'FZF_DEFAULT_OPTS'}
     try:
         r = subprocess.run(argv, input='\n'.join(lines(tasks, a.all, iso(time.time()))), stdout=subprocess.PIPE,
-                           text=True, encoding='utf-8', env=env)
+                           text=True, encoding='utf-8', errors='replace', env=env)
     except FileNotFoundError:
         sys.exit('tw-pick: needs fzf (sudo apt install fzf)')
     if r.returncode:                                   # 130: left with Esc; 1: nothing matched

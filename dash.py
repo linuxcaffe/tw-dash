@@ -107,7 +107,7 @@ else:
 # Original Code
 # ============================================================================
 
-VERSION = '0.2.2'
+VERSION = '0.2.3'
 TASK_DIR = Path(os.environ.get('TW_TASK_DIR') or Path.home() / '.task')
 
 # >>> tw_condition_lib.py >>> a copy: edit awesome-taskwarrior/lib/tw_condition_lib.py, then make-awesome.py --libs
@@ -381,7 +381,7 @@ class Oops(Exception):
 # ── task ──
 def task(*args):
     try:
-        r = subprocess.run([*TASK, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        r = subprocess.run([*TASK, *args], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise Oops('task is not installed, or not on your PATH')
     said = [l.strip() for l in r.stderr.splitlines() if l.strip() and ' override' not in l]
@@ -409,7 +409,7 @@ def matching(filter_words):
 
 def taskrc():
     """Every setting `task` has, the active context included."""
-    r = subprocess.run(['task', 'rc.hooks=off', 'rc.verbose=nothing', '_show'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run(['task', 'rc.hooks=off', 'rc.verbose=nothing', '_show'], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
     return dict(l.partition('=')[::2] for l in r.stdout.splitlines())
 
 

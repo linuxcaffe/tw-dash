@@ -224,3 +224,11 @@ def test_coming_up_in_another_date_format(dash):
     with open(dash.dir / 'rc', 'a') as f:
         f.write(f'dateformat.holiday=m/d/Y\nholiday.a.name=Big Day\nholiday.a.date={datetime.now():%-m/%-d/%Y}\n')
     assert 'Today Big Day' in dash('--panels=events')
+
+
+def test_a_task_that_isnt_utf8_doesnt_stop_it(some):
+    """Task 2.7-dev could store an emoji as six bytes that aren't UTF-8, and exports them as they are."""
+    some.task('party BAD now', due=at(-20))
+    f = some.dir / 'pending.data'
+    f.write_bytes(f.read_bytes().replace(b'BAD', b'\xed\xa0\xbc\xed\xbe\x89'))
+    assert '5 open' in some('--panels=tiles') and 'party' in some('--panels=due')

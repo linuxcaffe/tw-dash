@@ -2,7 +2,7 @@
 # Your tasks at a glance in the terminal: the most pressing one, totals, what's due, your own panels
 
 name=dash
-version=0.2.2
+version=0.2.3
 type=wrapper
 description=Your tasks at a glance in the terminal: the most pressing one, totals, what's due, your own panels
 repo=https://github.com/linuxcaffe/tw-dash
