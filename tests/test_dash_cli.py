@@ -33,7 +33,6 @@ def dash(tmp_path):
     for d in ('config', 'scripts'):
         (tmp_path / d).mkdir()
     (tmp_path / 'rc').write_text(f'data.location={tmp_path}\ncontext.home.read=project:home\nalias.runit=execute\n')
-    shutil.copy(HERE / 'fixtures/tw_condition_lib.py', tmp_path / 'scripts')
     n = 0
 
     def task(description, status='pending', **kw):
