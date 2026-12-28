@@ -27,7 +27,7 @@ Then your own panels, coming holidays, moon phases and events, the latest change
 | `tw dash --panels=nag,due` | only these panels, in this order |
 
 - **It only reads**, through `task`, and runs no hooks. A filter can't run a command or change a setting.
-- **The nag follows the context and filter.** It goes by the rules, order and wording in
+- **The nag follows the context and filter.** It goes by the rules, order, wording and `nag.tags-exclude` in
   [smart-nag](https://github.com/linuxcaffe/tw-smart-nag-hook)'s `smart-nag.rc` (`tw -I smart-nag`), but picks from the
   tasks shown here. smart-nag itself, and its `nag` command, look at every task on purpose. No smart-nag, no nag.
 - **Coming up** is the next 30 days of Taskwarrior's `holiday.*` entries: holidays, the moon's phases, the seasons,

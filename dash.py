@@ -107,7 +107,7 @@ else:
 # Original Code
 # ============================================================================
 
-VERSION = '0.2.1'
+VERSION = '0.2.2'
 TASK_DIR = Path(os.environ.get('TW_TASK_DIR') or Path.home() / '.task')
 
 # >>> tw_condition_lib.py >>> a copy: edit awesome-taskwarrior/lib/tw_condition_lib.py, then make-awesome.py --libs
@@ -593,7 +593,10 @@ class Dashboard:
         rc = TASK_DIR / 'config/smart-nag.rc'
         if not rc.is_file():
             return
-        for c in load_rc(rc, app_prefix='nag')[1]:
+        cfg, conditions = load_rc(rc, app_prefix='nag')
+        exclude = set(cfg.get('tags-exclude', '').replace(',', ' ').split())
+        kept = [t for t in self.kept if not exclude.intersection(t.get('tags', []))]
+        for c in conditions:
             if c.get('type', 'nag') != 'nag' or not c.get('filter', '').strip():
                 continue
             try:
@@ -601,7 +604,7 @@ class Dashboard:
             except Oops as e:
                 self.s.say(self.s.dim(f"smart-nag.rc: {c['name']}: {e}"))
                 continue
-            found = sort_tasks([t for t in self.kept if t['uuid'] in hits], c.get('sort', ''))
+            found = sort_tasks([t for t in kept if t['uuid'] in hits], c.get('sort', ''))
             if found:
                 late = when(found[0].get('due')) and when(found[0]['due']) < self.now
                 said = clean(compute_action(c.get('msg', ''), found[0], count=len(found)))

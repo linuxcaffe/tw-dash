@@ -93,6 +93,12 @@ def test_the_nag_follows_the_context_and_filter(some):
     assert len(some('--panels=nag', '+none').splitlines()) == 1
 
 
+def test_the_nag_leaves_out_smart_nags_tags(some):
+    (some.dir / 'config/smart-nag.rc').write_text('nag.tags-exclude = nonag, big\n' + NAG)
+    assert len(some('--panels=nag', '+big').splitlines()) == 1
+    assert '"mow lawn"' in some('--panels=nag')
+
+
 def test_no_nag_without_smart_nag(some):
     assert len(some('--panels=nag').splitlines()) == 1
 
